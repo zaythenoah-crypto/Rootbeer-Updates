@@ -19,7 +19,7 @@ on:
           - Debug
 
 env:
-  NDK_VERSION: r26d
+  NDK_VERSION: 26.1.10909125
   CMAKE_VERSION: 3.22.1
 
 jobs:
@@ -30,6 +30,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      id-token: write
 
     steps:
       - name: Checkout repository
@@ -39,7 +40,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Android NDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v2
         with:
           ndk-version: ${{ env.NDK_VERSION }}
           cmake-version: ${{ env.CMAKE_VERSION }}
@@ -62,7 +63,8 @@ jobs:
             ccache \
             patchelf \
             file \
-            binutils-aarch64-linux-gnu
+            binutils-aarch64-linux-gnu \
+            libstdc++-12-dev
 
       - name: Configure ccache
         run: |
@@ -80,6 +82,11 @@ jobs:
           export ANDROID_NDK_HOME=${{ env.ANDROID_NDK_HOME }}
           export PATH=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
           export CCACHE_DIR=/tmp/ccache
+
+          # Verify NDK setup
+          echo "NDK_HOME: $ANDROID_NDK_HOME"
+          ls -la $ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake
+          $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/cmake --version
 
           cmake .. \
             -G Ninja \

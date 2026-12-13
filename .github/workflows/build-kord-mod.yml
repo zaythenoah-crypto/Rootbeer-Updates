@@ -148,7 +148,7 @@ jobs:
 
           cp $LIB_PATH release-package/libil2cpp_mod.so
 
-          cat > release-package/INFO.txt << EOF
+          cat > release-package/INFO.txt << 'ENDOFFILE'
 KordVRMod - OP Edition v2.1.0
 Built: $(date -u +"%Y-%m-%d %H:%M:%S UTC")
 Commit: ${{ github.sha }}
@@ -159,9 +159,9 @@ Android API: 29+
 Unity Version: 2022.3.21f1
 Game: Kord (pan-0.itch.io/kord)
 Dump: 20261213_1116
-EOF
+ENDOFFILE
 
-          cat > release-package/INSTALL.txt << 'EOF'
+          cat > release-package/INSTALL.txt << 'ENDINSTALL'
 KordVRMod Installation Guide
 ============================
 
@@ -274,7 +274,7 @@ SUPPORT:
 EOF
 
           # Create MT Manager quick patches reference
-          cat > release-package/MT_MANAGER_PATCHES.txt << 'EOF'
+          cat > release-package/MT_MANAGER_PATCHES.txt << 'ENDPATCHES'
 MT Manager Manual Hex Patches (if not using prebuilt .so)
 =========================================================
 
@@ -343,7 +343,7 @@ Schizo::CanStart (RVA 0x13C4724) - Return 0
 NeverAlone::Hop (RVA 0x13C16A8) - Return null
 
 NOTE: Use prebuilt libil2cpp_mod.so instead - much easier!
-EOF
+ENDPATCHES
 
           ls -la release-package/
 

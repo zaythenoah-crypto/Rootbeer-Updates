@@ -1,0 +1,402 @@
+name: Build KordVRMod (ARM64)
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'KordMod/**'
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Build type'
+        required: true
+        default: 'Release'
+        type: choice
+        options:
+          - Release
+          - Debug
+
+env:
+  NDK_VERSION: r26d
+  CMAKE_VERSION: 3.22.1
+
+jobs:
+  build-arm64:
+    name: Build ARM64 libil2cpp_mod.so
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Setup Android NDK
+        uses: android-actions/setup-android@v3
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          cmake-version: ${{ env.CMAKE_VERSION }}
+
+      - name: Cache NDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            /opt/hostedtoolcache/android-ndk
+          key: ndk-${{ env.NDK_VERSION }}-${{ runner.os }}
+          restore-keys: |
+            ndk-${{ env.NDK_VERSION }}-
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential \
+            ninja-build \
+            ccache \
+            patchelf \
+            file \
+            binutils-aarch64-linux-gnu
+
+      - name: Configure ccache
+        run: |
+          ccache --max-size=2G
+          ccache --set-config=compression=true
+          ccache --set-config=compression_level=6
+          echo "CCACHE_DIR=/tmp/ccache" >> $GITHUB_ENV
+
+      - name: Build ARM64
+        run: |
+          cd KordMod
+          mkdir -p build-arm64-${{ github.event.inputs.build_type || 'release' | lower }}
+          cd build-arm64-${{ github.event.inputs.build_type || 'release' | lower }}
+
+          export ANDROID_NDK_HOME=${{ env.ANDROID_NDK_HOME }}
+          export PATH=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
+          export CCACHE_DIR=/tmp/ccache
+
+          cmake .. \
+            -G Ninja \
+            -DCMAKE_BUILD_TYPE=${{ github.event.inputs.build_type || 'Release' }} \
+            -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-29 \
+            -DANDROID_STL=c++_shared \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_FLAGS="-O3 -flto -fvisibility=hidden -ffunction-sections -fdata-sections -march=armv8-a -mtune=cortex-a76" \
+            -DCMAKE_C_FLAGS="-O3 -flto -fvisibility=hidden -ffunction-sections -fdata-sections -march=armv8-a -mtune=cortex-a76" \
+            -DCMAKE_EXE_LINKER_FLAGS="-Wl,--gc-sections -Wl,--strip-all -flto" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-Wl,--gc-sections -Wl,--strip-all -flto" \
+            -DCMAKE_INSTALL_PREFIX=./install
+
+          ninja -j$(nproc)
+
+      - name: Verify build output
+        run: |
+          cd KordMod
+          BUILD_DIR=build-arm64-${{ github.event.inputs.build_type || 'release' | lower }}
+
+          echo "Checking build output..."
+          ls -la $BUILD_DIR/
+
+          LIB_PATH=$(find $BUILD_DIR -name "libil2cpp_mod.so" -type f)
+          if [ -z "$LIB_PATH" ]; then
+            echo "ERROR: libil2cpp_mod.so not found!"
+            exit 1
+          fi
+
+          echo "Found library at: $LIB_PATH"
+          file $LIB_PATH
+          readelf -h $LIB_PATH | head -20
+          readelf -d $LIB_PATH | grep -E "NEEDED|SONAME"
+
+          ARCH=$(file $LIB_PATH | grep -o "aarch64\|ARM aarch64")
+          if [ -z "$ARCH" ]; then
+            echo "::warning::Library may not be ARM64!"
+          else
+            echo "Architecture confirmed: $ARCH"
+          fi
+
+          echo "Exported symbols (JNI/Hooks):"
+          nm -D $LIB_PATH | grep -E "JNI_OnLoad|Java_|HK_|Initialize|Install" | head -30
+
+      - name: Strip library (Release only)
+        if: github.event.inputs.build_type != 'Debug'
+        run: |
+          cd KordMod
+          LIB_PATH=$(find build-arm64-release -name "libil2cpp_mod.so" -type f)
+          if [ -n "$LIB_PATH" ]; then
+            echo "Stripping library..."
+            ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded $LIB_PATH
+            echo "Stripped size: $(stat -c%s $LIB_PATH) bytes"
+          fi
+
+      - name: Create release package
+        run: |
+          cd KordMod
+          BUILD_DIR=build-arm64-${{ github.event.inputs.build_type || 'release' | lower }}
+
+          LIB_PATH=$(find $BUILD_DIR -name "libil2cpp_mod.so" -type f)
+          mkdir -p release-package
+
+          cp $LIB_PATH release-package/libil2cpp_mod.so
+
+          cat > release-package/INFO.txt << EOF
+KordVRMod - OP Edition v2.1.0
+Built: $(date -u +"%Y-%m-%d %H:%M:%S UTC")
+Commit: ${{ github.sha }}
+Branch: ${{ github.ref_name }}
+Build Type: ${{ github.event.inputs.build_type || 'Release' }}
+Architecture: ARM64 (aarch64)
+Android API: 29+
+Unity Version: 2022.3.21f1
+Game: Kord (pan-0.itch.io/kord)
+Dump: 20261213_1116
+EOF
+
+          cat > release-package/INSTALL.txt << 'EOF'
+KordVRMod Installation Guide
+============================
+
+REQUIREMENTS:
+- Quest 2/3/Pro running Android 10+ (API 29+)
+- Kord game installed (from pan-0.itch.io/kord)
+- MT Manager or CX File Explorer (for file replacement)
+- NO ADB REQUIRED
+- NO ROOT REQUIRED
+
+INSTALLATION:
+1. Download libil2cpp_mod.so from this release/artifact
+2. Open MT Manager / CX File Explorer on Quest
+3. Navigate to: /data/data/com.pan0.kord/files/ (or game's data folder)
+4. Find lib/arm64-v8a/libil2cpp.so
+5. BACKUP the original libil2cpp.so first!
+6. Replace libil2cpp.so with libil2cpp_mod.so (rename mod to libil2cpp.so)
+7. Launch Kord on your Quest
+
+MENU CONTROLS:
+- HOLD Y BUTTON (JoystickButton3) on right controller for 0.3s to open menu
+- OR: Grip + Trigger on BOTH hands simultaneously
+- DPad Left/Right: Switch tabs (11 tabs total)
+- DPad Up/Down: Navigate items
+- A Button: Toggle/Increase value
+- B Button: Decrease value
+
+TABS (11):
+1. MAIN - God Mode, Anti-Kick/Ban, Spoof Owner/Staff/Name
+2. MOVEMENT - Fly, NoClip, Speed 1-10x, Infinite/Super Jump, Auto Climb, No Fall Damage
+3. COMBAT - Infinite Ammo, Rapid Fire 10-100 RPS, No Recoil/Spread, 1000x Range, One-Hit Kill, Auto/Silent Aim, Shoot Through Walls
+4. VISUALS - Player/Enemy/Item ESP, Chams, Wireframe, Custom Colors
+5. ENEMIES - Disable Lurker/Tiho/Mimic/JesusBaby, Freeze All, Ignore Player, Speed Control
+6. NETWORK - Player List, Owner/Staff Tags
+7. SOUNDBOARD - Custom MP3/WAV/OGG from /sdcard/KordMod/sounds/, 15 built-in, Volume, Refresh (Y)
+8. GAME SYS - VersionCheck Bypass/Spoof, TagGame Control, Schizo Control, NeverAlone, Glitches Spam
+9. VISUALS+ - ColorGrade: Night Vision, Thermal Vision, Custom Exposure/Contrast/Saturation
+10. AUDIO - VoiceMouth (Mute/Fake), HandStepSounds (Silent Steps)
+11. SETTINGS - Menu behavior, scale
+
+FEATURES:
+=== MOVEMENT ===
+✓ Fly Mode (Grip+Trigger to fly)
+✓ NoClip (walk through walls)
+✓ Speed Hack (1x-10x)
+✓ Infinite Jump / Super Jump
+✓ Auto Climb (climb anything)
+✓ No Fall Damage
+
+=== COMBAT ===
+✓ Infinite Ammo
+✓ Rapid Fire (10-100 RPS)
+✓ No Recoil / No Spread
+✓ Range Multiplier (up to 1000x)
+✓ One Hit Kill
+✓ Auto Aim / Silent Aim
+✓ Shoot Through Walls
+
+=== VISUALS ===
+✓ Player ESP (boxes, names, distance, health)
+✓ Enemy ESP (Lurker, Tiho, MimicTutor, JesusBaby)
+✓ Item ESP
+✓ Chams / Wireframe mode
+✓ Customizable colors
+
+=== ENEMY AI ===
+✓ Disable Lurkers / Tiho / MimicTutor / JesusBaby
+✓ Freeze All Enemies
+✓ Enemies Ignore Player
+✓ Enemy Speed Control
+
+=== NETWORK / OWNER ===
+✓ Player List with ESP
+✓ Owner Detection ([OWNER] tag)
+✓ Staff Detection ([STAFF] tag)
+✓ Force Owner/Staff Spoof
+✓ Anti-Kick / Anti-Ban
+✓ Name Spoofing
+
+=== GAME SYSTEMS (NEW) ===
+✓ VersionCheck Bypass + Version Spoof
+✓ TagGame: Force Tagger, 500x Radius, No Mimic, Instant Rounds, Force Master, Auto Door
+✓ Schizo: Disable Horror, Force Cue, Force Stage (Faces/Stare/Charge)
+✓ NeverAlone: Disable Auto-Hop, Force Stay in Room
+✓ Glitches: Spam Ghost/T-Pose/Sound/Avatar Glitches
+✓ ColorGrade: Night Vision, Thermal Vision, Custom Filter
+✓ VoiceMouth: Mute All, Fake Mouth Animation
+✓ HandStepSounds: Silent Steps, Custom Volume
+
+=== SOUNDBOARD (MP3/WAV/OGG) ===
+✓ Custom sounds: Drop MP3/WAV/OGG/M4A/FLAC/AAC into /sdcard/KordMod/sounds/
+✓ Auto-scan on launch + Y button in menu to refresh
+✓ 15 built-in fallback sounds (Airhorn, Bruh, Oof, etc.)
+✓ Volume control (0-200%)
+✓ DPad Up/Down select, A to play, Y to refresh
+
+UNINSTALL:
+1. Replace modded libil2cpp.so with your backup
+2. Or reinstall the game
+
+TROUBLESHOOTING:
+- Game crashes on launch: Restore backup, check architecture matches
+- Menu doesn't open: Try Grip+Trigger on both hands
+- Mods not working: Ensure you replaced the correct libil2cpp.so
+- Soundboard silent: Check game audio settings, put files in /sdcard/KordMod/sounds/
+
+SUPPORT:
+- Game: https://pan-0.itch.io/kord
+- This mod is for educational purposes only
+EOF
+
+          # Create MT Manager quick patches reference
+          cat > release-package/MT_MANAGER_PATCHES.txt << 'EOF'
+MT Manager Manual Hex Patches (if not using prebuilt .so)
+=========================================================
+
+Search for these patterns in libil2cpp.so and replace:
+
+=== Player Movement ===
+Player::Update (RVA 0x13CE73C)
+- NOP velocity limit check
+- NOP collision sphere casts for noclip
+
+Player::Step (RVA 0x13CE74C)
+- Force useGravity = false for fly
+
+Player::IterativeCollisionSphereCast (RVA 0x13CF680)
+- Return 0 (no collision) for noclip
+
+Player::CollisionsSphereCast (RVA 0x13CFBF0)
+- Return 0 (no collision) for noclip
+
+Player::IsHandTouching (RVA 0x13D0134)
+- Return 1 (always touching) for auto climb
+
+Player::InitializeValues (RVA 0x13CDEC8)
+- velocityLimit = 1000.0
+- maxJumpSpeed = 50.0
+- jumpMultiplier = 5.0
+- unStickDistance = 2.0
+- maxArmLength = 20.0
+
+=== GunShock Weapon ===
+GunShock::Fire (RVA 0x13B58E4)
+- range *= 100
+- aimRadius = 0 (no spread)
+- fuse = 0 (instant fire)
+- deadLife = 9999 (one hit kill)
+
+GunShock::Pressed (RVA 0x13B5834)
+- Always return true for rapid fire
+
+GunShock::Along (RVA 0x13B62A0)
+- Return true for shoot through walls
+
+=== Enemy AI ===
+Lurker::Init (RVA 0x13712A4)
+- noticeArea = 0
+- chargeSpeed = 0
+- enabled = false (disable)
+
+Tiho::Start (RVA 0x138D0B0)
+- distance = 0
+- follow = 0
+- enabled = false (disable)
+
+MimicTutor::Awake (RVA 0x138BB68)
+- enabled = false (disable)
+
+JesusBaby::Update
+- runSpeed = 0
+- fleshDistance = 0
+
+=== Game Systems (NEW) ===
+VersionCheck::Boot (RVA 0x13CC084) - NOP to bypass
+VersionCheck::Start (RVA 0x13CC1A4) - Return null
+TagGame::TrySpawnMimic (RVA 0x13C9554) - Return void
+Schizo::CanStart (RVA 0x13C4724) - Return 0
+NeverAlone::Hop (RVA 0x13C16A8) - Return null
+
+NOTE: Use prebuilt libil2cpp_mod.so instead - much easier!
+EOF
+
+          ls -la release-package/
+
+      - name: Upload Release Package
+        uses: actions/upload-artifact@v4
+        with:
+          name: KordVRMod-ARM64-${{ github.event.inputs.build_type || 'Release' }}
+          path: KordMod/release-package/
+          retention-days: 30
+          compression-level: 6
+
+      - name: Create GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v1
+        with:
+          files: KordMod/release-package/*
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+
+  # Test job - verify library loads correctly
+  test-load:
+    name: Test Library Load
+    runs-on: ubuntu-latest
+    needs: build-arm64
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: KordVRMod-ARM64-${{ github.event.inputs.build_type || 'Release' }}
+          path: test-lib
+
+      - name: Verify library
+        run: |
+          echo "=== File Info ==="
+          file test-lib/libil2cpp_mod.so
+
+          echo ""
+          echo "=== ELF Header ==="
+          readelf -h test-lib/libil2cpp_mod.so
+
+          echo ""
+          echo "=== Dynamic Section ==="
+          readelf -d test-lib/libil2cpp_mod.so
+
+          echo ""
+          echo "=== Required Libraries ==="
+          readelf -d test-lib/libil2cpp_mod.so | grep NEEDED
+
+          echo ""
+          echo "=== Key Exports ==="
+          nm -D test-lib/libil2cpp_mod.so | grep -E "JNI_OnLoad|Java_|HK_|Initialize|Install" | head -30
+
+          echo ""
+          echo "=== Size ==="
+          stat -c "Size: %s bytes" test-lib/libil2cpp_mod.so

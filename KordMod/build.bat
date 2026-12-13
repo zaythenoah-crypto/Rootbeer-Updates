@@ -1,5 +1,5 @@
 @echo off
-REM KordVRMod Windows Batch Build Script
+REM KordVRMod Windows Batch Build Script - Fixed for paths with spaces
 REM Run from KordMod directory: build.bat [Release|Debug] [NDK_PATH]
 
 setlocal enabledelayedexpansion
@@ -15,11 +15,11 @@ echo KordVRMod Build Script (Windows Batch)
 echo Build Type: %BUILD_TYPE%
 echo =========================================
 
-REM Find NDK
+REM Find NDK - handle spaces in path by using short names
 set NDK_PATH=
 if not "%NDK_ARG%"=="" (
     if exist "%NDK_ARG%" (
-        set NDK_PATH=%NDK_ARG%
+        for %%I in ("%NDK_ARG%") do set NDK_PATH=%%~sI
         goto :found_ndk
     )
 )
@@ -31,7 +31,7 @@ for %%p in (
     D:\Android\ndk\26.1.10909125
 ) do (
     if exist "%%p" (
-        set NDK_PATH=%%p
+        for %%I in ("%%p") do set NDK_PATH=%%~sI
         goto :found_ndk
     )
 )
@@ -46,25 +46,30 @@ if "%NDK_PATH%"=="" (
     exit /b 1
 )
 
-echo Using NDK: %NDK_PATH%
+echo Using NDK (short path): %NDK_PATH%
 
-set TOOLCHAIN_FILE=%NDK_PATH%\build\cmake\android.toolchain.cmake
-set CMAKE="%NDK_PATH%\toolchains\llvm\prebuilt\windows-x86_64\bin\cmake.exe"
-set NINJA="%NDK_PATH%\toolchains\llvm\prebuilt\windows-x86_64\bin\ninja.exe"
-set STRIP="%NDK_PATH%\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-strip.exe"
+REM Convert to short paths for tools to avoid space issues
+for %%I in ("%NDK_PATH%\build\cmake\android.toolchain.cmake") do set TOOLCHAIN_FILE=%%~sI
+for %%I in ("%NDK_PATH%\toolchains\llvm\prebuilt\windows-x86_64\bin\cmake.exe") do set CMAKE=%%~sI
+for %%I in ("%NDK_PATH%\toolchains\llvm\prebuilt\windows-x86_64\bin\ninja.exe") do set NINJA=%%~sI
+for %%I in ("%NDK_PATH%\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-strip.exe") do set STRIP=%%~sI
 
-if not exist %TOOLCHAIN_FILE% (
-    echo ERROR: Toolchain file not found at %TOOLCHAIN_FILE%
+if not exist "%TOOLCHAIN_FILE%" (
+    echo ERROR: Toolchain file not found
+    echo Looked for: %TOOLCHAIN_FILE%
     pause
     exit /b 1
 )
+
+echo CMake: %CMAKE%
+echo Ninja: %NINJA%
 
 REM Build directory
 set BUILD_DIR=build-arm64-%BUILD_TYPE%
 if not exist "%BUILD_DIR%" mkdir "%BUILD_DIR%"
 cd "%BUILD_DIR%"
 
-REM Configure
+REM Configure - use short paths, no quotes needed for executable path
 echo Configuring CMake...
 %CMAKE% .. ^
     -G Ninja ^

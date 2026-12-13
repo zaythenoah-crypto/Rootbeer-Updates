@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    KordVRMod Windows Build Script
+    KordVRMod Windows Build Script - Fixed for paths with spaces
 .DESCRIPTION
     Builds libil2cpp_mod.so for ARM64 Android using Android NDK on Windows
 .EXAMPLE
@@ -49,14 +49,17 @@ if (-not $NdkPath -or -not (Test-Path $NdkPath)) {
     exit 1
 }
 
+# Get short path (8.3) to avoid space issues
+$NdkPath = (Get-Item $NdkPath).FullName
+$shortNdkPath = (New-Object -ComObject Scripting.FileSystemObject).GetFile($NdkPath).ShortPath
 Write-Host "Using NDK: $NdkPath" -ForegroundColor Green
+Write-Host "Short path: $shortNdkPath" -ForegroundColor Gray
 
-# Setup environment
-$env:ANDROID_NDK_HOME = $NdkPath
-$toolchainFile = Join-Path $NdkPath "build\cmake\android.toolchain.cmake"
-$cmake = Join-Path $NdkPath "toolchains\llvm\prebuilt\windows-x86_64\bin\cmake.exe"
-$ninja = Join-Path $NdkPath "toolchains\llvm\prebuilt\windows-x86_64\bin\ninja.exe"
-$strip = Join-Path $NdkPath "toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-strip.exe"
+# Setup environment with short paths
+$toolchainFile = Join-Path $shortNdkPath "build\cmake\android.toolchain.cmake"
+$cmake = Join-Path $shortNdkPath "toolchains\llvm\prebuilt\windows-x86_64\bin\cmake.exe"
+$ninja = Join-Path $shortNdkPath "toolchains\llvm\prebuilt\windows-x86_64\bin\ninja.exe"
+$strip = Join-Path $shortNdkPath "toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-strip.exe"
 
 # Verify executables exist
 foreach ($exe in $cmake, $ninja, $strip) {
@@ -72,6 +75,9 @@ if (-not (Test-Path $toolchainFile)) {
     Read-Host "Press Enter to exit"
     exit 1
 }
+
+Write-Host "CMake: $cmake" -ForegroundColor Gray
+Write-Host "Ninja: $ninja" -ForegroundColor Gray
 
 # Build directory
 $buildDir = "build-arm64-$($BuildType.ToLower())"

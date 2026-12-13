@@ -1,5 +1,5 @@
 @echo off
-REM KordVRMod Windows Batch Build Script - Fixed for paths with spaces
+REM KordVRMod Windows Batch Build Script - Proper full-path handling
 REM Run from KordMod directory: build.bat [Release|Debug] [NDK_PATH]
 
 setlocal enabledelayedexpansion
@@ -15,11 +15,11 @@ echo KordVRMod Build Script (Windows Batch)
 echo Build Type: %BUILD_TYPE%
 echo =========================================
 
-REM Find NDK - handle spaces in path by using short names
+REM Find NDK
 set NDK_PATH=
 if not "%NDK_ARG%"=="" (
     if exist "%NDK_ARG%" (
-        for %%I in ("%NDK_ARG%") do set NDK_PATH=%%~sI
+        set NDK_PATH=%NDK_ARG%
         goto :found_ndk
     )
 )
@@ -31,7 +31,7 @@ for %%p in (
     D:\Android\ndk\26.1.10909125
 ) do (
     if exist "%%p" (
-        for %%I in ("%%p") do set NDK_PATH=%%~sI
+        set NDK_PATH=%%p
         goto :found_ndk
     )
 )
@@ -46,32 +46,47 @@ if "%NDK_PATH%"=="" (
     exit /b 1
 )
 
-echo Using NDK (short path): %NDK_PATH%
+echo Using NDK: %NDK_PATH%
 
-REM Convert to short paths for tools to avoid space issues
-for %%I in ("%NDK_PATH%\build\cmake\android.toolchain.cmake") do set TOOLCHAIN_FILE=%%~sI
-for %%I in ("%NDK_PATH%\toolchains\llvm\prebuilt\windows-x86_64\bin\cmake.exe") do set CMAKE=%%~sI
-for %%I in ("%NDK_PATH%\toolchains\llvm\prebuilt\windows-x86_64\bin\ninja.exe") do set NINJA=%%~sI
-for %%I in ("%NDK_PATH%\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-strip.exe") do set STRIP=%%~sI
+REM Build tool paths - NO quotes in variables, add at point of use
+set TOOLCHAIN_FILE=%NDK_PATH%\build\cmake\android.toolchain.cmake
+set CMAKE=%NDK_PATH%\toolchains\llvm\prebuilt\windows-x86_64\bin\cmake.exe
+set NINJA=%NDK_PATH%\toolchains\llvm\prebuilt\windows-x86_64\bin\ninja.exe
+set STRIP=%NDK_PATH%\toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-strip.exe
 
+REM Verify files exist
 if not exist "%TOOLCHAIN_FILE%" (
     echo ERROR: Toolchain file not found
-    echo Looked for: %TOOLCHAIN_FILE%
+    echo Looked for: "%TOOLCHAIN_FILE%"
     pause
     exit /b 1
 )
 
-echo CMake: %CMAKE%
-echo Ninja: %NINJA%
+if not exist "%CMAKE%" (
+    echo ERROR: cmake.exe not found
+    echo Looked for: "%CMAKE%"
+    pause
+    exit /b 1
+)
+
+if not exist "%NINJA%" (
+    echo ERROR: ninja.exe not found
+    echo Looked for: "%NINJA%"
+    pause
+    exit /b 1
+)
+
+echo CMake: "%CMAKE%"
+echo Ninja: "%NINJA%"
 
 REM Build directory
 set BUILD_DIR=build-arm64-%BUILD_TYPE%
 if not exist "%BUILD_DIR%" mkdir "%BUILD_DIR%"
 cd "%BUILD_DIR%"
 
-REM Configure - use short paths, no quotes needed for executable path
+REM Configure - quote paths at point of use
 echo Configuring CMake...
-%CMAKE% .. ^
+"%CMAKE%" .. ^
     -G Ninja ^
     -DCMAKE_BUILD_TYPE=%BUILD_TYPE% ^
     -DCMAKE_TOOLCHAIN_FILE="%TOOLCHAIN_FILE%" ^
@@ -92,7 +107,7 @@ if errorlevel 1 (
 
 REM Build
 echo Building with Ninja...
-%NINJA% -j%NUMBER_OF_PROCESSORS%
+"%NINJA%" -j%NUMBER_OF_PROCESSORS%
 
 if errorlevel 1 (
     echo Build failed!
@@ -123,7 +138,7 @@ for %%f in ("%LIB_PATH%") do echo Size: %%~zf bytes
 REM Strip if Release
 if "%BUILD_TYPE%"=="Release" (
     echo Stripping library...
-    %STRIP% --strip-unneeded "%LIB_PATH%"
+    "%STRIP%" --strip-unneeded "%LIB_PATH%"
     for %%f in ("%LIB_PATH%") do echo Stripped size: %%~zf bytes
 )
 
